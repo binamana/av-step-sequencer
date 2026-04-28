@@ -545,6 +545,7 @@ function WaveformCanvas({
 
       for (let i = startSample; i < endSample; i += 1) {
         const sample = data[i];
+
         if (sample < min) min = sample;
         if (sample > max) max = sample;
       }
@@ -721,6 +722,8 @@ function App() {
   const [splitTriggers, setSplitTriggers] = useState<Record<number, number>>({});
   const [selectedVideoPreviewTrigger, setSelectedVideoPreviewTrigger] =
     useState(0);
+
+  const [isMiniPreviewOpen, setIsMiniPreviewOpen] = useState(true);
 
   const [recordingMode, setRecordingMode] = useState<RecordingMode>(null);
   const [recordingChannelId, setRecordingChannelId] = useState<number | null>(
@@ -1169,12 +1172,17 @@ function App() {
       recorder.start();
     } catch (error) {
       console.error(error);
+
+      const mediaError = error as Error;
+
       cleanupRecorderStream();
       recorderRef.current = null;
       setRecordingMode(null);
       setRecordingChannelId(null);
 
-      alert("마이크/카메라 권한 또는 장치 접근에 실패했습니다.");
+      alert(
+        `마이크/카메라 접근에 실패했습니다.\n\n에러 이름: ${mediaError.name}\n에러 내용: ${mediaError.message}`
+      );
     }
   }
 
@@ -2627,6 +2635,74 @@ function App() {
           )}
         </section>
       </section>
+
+      <section className="floating-transport">
+        <div className="floating-transport-left">
+          <button
+            className={isPlaying ? "active" : ""}
+            onClick={startPlayback}
+          >
+            Play
+          </button>
+          <button onClick={stopPlayback}>Stop</button>
+        </div>
+
+        <div className="floating-transport-center">
+          <span>
+            BPM <strong>{bpm}</strong>
+          </span>
+          <span>
+            Swing <strong>{swing}%</strong>
+          </span>
+          <span>
+            Metro <strong>{metronomeOn ? "ON" : "OFF"}</strong>
+          </span>
+          <span>
+            Step <strong>{currentStep + 1}/{STEP_COUNT}</strong>
+          </span>
+          <span>
+            Video <strong>{videoOutputMode === "mono" ? "Mono" : "8 Split"}</strong>
+          </span>
+        </div>
+
+        <div className="floating-transport-right">
+          <button onClick={() => setIsMiniPreviewOpen((value) => !value)}>
+            {isMiniPreviewOpen ? "Hide Mini Preview" : "Show Mini Preview"}
+          </button>
+          <button onClick={exportFinalAV} disabled={isExporting}>
+            {isExporting ? "Exporting..." : "Export"}
+          </button>
+        </div>
+      </section>
+
+      {isMiniPreviewOpen && (
+        <aside className="floating-mini-preview">
+          <div className="floating-mini-preview-header">
+            <span>Mini Preview</span>
+            <button onClick={() => setIsMiniPreviewOpen(false)}>×</button>
+          </div>
+
+          <div className="floating-mini-preview-body">
+            {videoOutputMode === "mono" ? (
+              <VideoCanvasPlayer
+                channel={previewChannel}
+                triggerCount={monoTrigger}
+              />
+            ) : (
+              <div className="floating-mini-split-grid">
+                {channels.map((channel) => (
+                  <VideoCanvasPlayer
+                    key={channel.id}
+                    channel={channel}
+                    triggerCount={splitTriggers[channel.id] || 0}
+                    label={channel.name}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
     </main>
   );
 }
