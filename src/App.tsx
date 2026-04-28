@@ -12,6 +12,7 @@ const STORE_NAME = "media";
 type SourceMethod = "none" | "recorded" | "imported";
 type RecordingMode = "audio" | "video" | "av" | null;
 type VideoOutputMode = "mono" | "split";
+type MiniPreviewSize = 100 | 150 | 200;
 
 type VideoFx = {
   r: number;
@@ -788,6 +789,52 @@ function VideoCanvasPlayer({
   );
 }
 
+function RecordingPreviewMonitor({
+  stream,
+  recordingMode,
+  recordingChannelId,
+}: {
+  stream: MediaStream | null;
+  recordingMode: RecordingMode;
+  recordingChannelId: number | null;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    if (!videoRef.current) return;
+
+    videoRef.current.srcObject = stream;
+
+    if (stream) {
+      videoRef.current.play().catch(() => {});
+    }
+  }, [stream]);
+
+  if (!stream || recordingMode === "audio" || recordingChannelId === null) {
+    return null;
+  }
+
+  return (
+    <aside className="recording-preview-monitor">
+      <div className="recording-preview-header">
+        <span className="record-dot" />
+        <strong>
+          REC CH {recordingChannelId + 1}{" "}
+          {recordingMode === "av" ? "AUDIO + VIDEO" : "VIDEO"}
+        </strong>
+      </div>
+
+      <video
+        ref={videoRef}
+        className="recording-preview-video"
+        muted
+        autoPlay
+        playsInline
+      />
+    </aside>
+  );
+}
+
 function App() {
   const [channels, setChannels] = useState<Channel[]>(createChannels);
   const channelsRef = useRef<Channel[]>(channels);
@@ -815,11 +862,14 @@ function App() {
     useState(0);
 
   const [isMiniPreviewOpen, setIsMiniPreviewOpen] = useState(true);
+  const [miniPreviewSize, setMiniPreviewSize] = useState<MiniPreviewSize>(100);
 
   const [recordingMode, setRecordingMode] = useState<RecordingMode>(null);
   const [recordingChannelId, setRecordingChannelId] = useState<number | null>(
     null
   );
+  const [recordingPreviewStream, setRecordingPreviewStream] =
+    useState<MediaStream | null>(null);
 
   const [projectLoaded, setProjectLoaded] = useState(false);
   const [audioBufferVersion, setAudioBufferVersion] = useState(0);
@@ -1147,6 +1197,7 @@ function App() {
     }
 
     recorderStreamRef.current = null;
+    setRecordingPreviewStream(null);
   }
 
   async function startRecording(channelId: number, mode: Exclude<RecordingMode, null>) {
@@ -1166,6 +1217,12 @@ function App() {
           : { audio: true, video: true };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+
+      if (mode === "video" || mode === "av") {
+        setRecordingPreviewStream(stream);
+      } else {
+        setRecordingPreviewStream(null);
+      }
 
       const recorder = new MediaRecorder(stream);
       recorderChunksRef.current = [];
@@ -1188,6 +1245,7 @@ function App() {
         recorderRef.current = null;
         setRecordingMode(null);
         setRecordingChannelId(null);
+        setRecordingPreviewStream(null);
 
         if (mode === "audio") {
           try {
@@ -1270,6 +1328,7 @@ function App() {
       recorderRef.current = null;
       setRecordingMode(null);
       setRecordingChannelId(null);
+      setRecordingPreviewStream(null);
 
       alert(
         `마이크/카메라 접근에 실패했습니다.\n\n에러 이름: ${mediaError.name}\n에러 내용: ${mediaError.message}`
@@ -1390,11 +1449,12 @@ function App() {
     if (!confirmed) return;
 
     stopPlayback();
-    cleanupRecorderStream();
 
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       recorderRef.current.stop();
     }
+
+    cleanupRecorderStream();
 
     try {
       await clearAllStoredMedia();
@@ -1424,10 +1484,14 @@ function App() {
     setMonoTrigger(0);
     setSplitTriggers({});
     setSelectedVideoPreviewTrigger(0);
+
     setIsMiniPreviewOpen(true);
+    setMiniPreviewSize(100);
 
     setRecordingMode(null);
     setRecordingChannelId(null);
+    setRecordingPreviewStream(null);
+
     setAudioBufferVersion((value) => value + 1);
 
     alert("새 프로젝트가 생성되었습니다.");
@@ -2779,6 +2843,12 @@ function App() {
         </section>
       </section>
 
+      <RecordingPreviewMonitor
+        stream={recordingPreviewStream}
+        recordingMode={recordingMode}
+        recordingChannelId={recordingChannelId}
+      />
+
       <section className="floating-transport">
         <div className="floating-transport-left">
           <button
@@ -2819,9 +2889,22 @@ function App() {
       </section>
 
       {isMiniPreviewOpen && (
-        <aside className="floating-mini-preview">
+        <aside className={`floating-mini-preview size-${miniPreviewSize}`}>
           <div className="floating-mini-preview-header">
             <span>Mini Preview</span>
+
+            <div className="mini-preview-size-buttons">
+              {[100, 150, 200].map((size) => (
+                <button
+                  key={size}
+                  className={miniPreviewSize === size ? "active" : ""}
+                  onClick={() => setMiniPreviewSize(size as MiniPreviewSize)}
+                >
+                  {size}%
+                </button>
+              ))}
+            </div>
+
             <button onClick={() => setIsMiniPreviewOpen(false)}>×</button>
           </div>
 
