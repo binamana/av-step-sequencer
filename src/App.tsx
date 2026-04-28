@@ -212,6 +212,18 @@ async function deleteChannelBlobs(channelId: number) {
   });
 }
 
+async function clearAllStoredMedia() {
+  const db = await openDb();
+
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).clear();
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -426,6 +438,84 @@ function applyAudioFx(
 
   current.connect(destination);
 }
+function drawVhsNoise(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  amount: number
+) {
+  if (amount <= 0) return;
+
+  const strength = amount / 100;
+  const time = Date.now();
+
+  context.save();
+
+  context.globalAlpha = 0.08 + strength * 0.22;
+  context.fillStyle = "#ffffff";
+
+  const lineGap = Math.max(3, Math.floor(10 - strength * 6));
+
+  for (let lineY = y; lineY < y + height; lineY += lineGap) {
+    context.fillRect(x, lineY, width, 1);
+  }
+
+  const noiseCount = Math.floor(60 + strength * 520);
+
+  for (let i = 0; i < noiseCount; i += 1) {
+    const noiseX = x + Math.random() * width;
+    const noiseY = y + Math.random() * height;
+    const noiseW = 1 + Math.random() * (1 + strength * 4);
+    const noiseH = 1 + Math.random() * (1 + strength * 2);
+
+    context.globalAlpha = 0.05 + Math.random() * strength * 0.45;
+    context.fillStyle = Math.random() > 0.5 ? "#ffffff" : "#b7d7ff";
+    context.fillRect(noiseX, noiseY, noiseW, noiseH);
+  }
+
+  const bandCount = Math.floor(1 + strength * 5);
+
+  for (let i = 0; i < bandCount; i += 1) {
+    const bandY =
+      y + ((time * (0.03 + i * 0.01) + i * 83) % Math.max(1, height));
+    const bandHeight = 2 + Math.random() * (5 + strength * 18);
+
+    context.globalAlpha = 0.05 + strength * 0.18;
+    context.fillStyle = i % 2 === 0 ? "#ffffff" : "#79a8ff";
+    context.fillRect(x, bandY, width, bandHeight);
+  }
+
+  const colorLineCount = Math.floor(strength * 14);
+
+  for (let i = 0; i < colorLineCount; i += 1) {
+    const lineY = y + Math.random() * height;
+    const lineWidth = width * (0.2 + Math.random() * 0.8);
+    const lineX = x + Math.random() * Math.max(1, width - lineWidth);
+
+    context.globalAlpha = 0.06 + strength * 0.16;
+    context.fillStyle =
+      i % 3 === 0 ? "#ff4f7a" : i % 3 === 1 ? "#4fffa1" : "#4f8cff";
+    context.fillRect(lineX, lineY, lineWidth, 1 + Math.random() * 2);
+  }
+
+  if (strength > 0.35) {
+    const trackingHeight = height * (0.03 + strength * 0.08);
+
+    context.globalAlpha = 0.12 + strength * 0.15;
+    context.fillStyle = "#ffffff";
+    context.fillRect(
+      x,
+      y + height - trackingHeight - Math.sin(time * 0.004) * 8,
+      width,
+      trackingHeight
+    );
+  }
+
+  context.restore();
+}
+
 function drawVideoFx(
   context: CanvasRenderingContext2D,
   video: HTMLVideoElement,
@@ -441,13 +531,12 @@ function drawVideoFx(
 
   context.filter = fx.invert > 0 ? `invert(${fx.invert}%)` : "none";
 
-  const glitchOffset =
-    fx.glitch > 0 ? Math.sin(Date.now() * 0.05) * (fx.glitch / 3) : 0;
+  const pixelAmount = fx.pixelate / 10;
 
-  if (fx.pixelate > 0) {
-    const pixelSize = Math.max(3, Math.floor(4 + fx.pixelate / 3));
-    const smallWidth = Math.max(8, Math.floor(width / pixelSize));
-    const smallHeight = Math.max(8, Math.floor(height / pixelSize));
+  if (pixelAmount > 0) {
+    const pixelSize = Math.max(1, 1 + pixelAmount);
+    const smallWidth = Math.max(40, Math.floor(width / pixelSize));
+    const smallHeight = Math.max(40, Math.floor(height / pixelSize));
 
     const offscreen = document.createElement("canvas");
     const offscreenContext = offscreen.getContext("2d");
@@ -459,11 +548,11 @@ function drawVideoFx(
       offscreenContext.drawImage(video, 0, 0, smallWidth, smallHeight);
 
       context.imageSmoothingEnabled = false;
-      context.drawImage(offscreen, x + glitchOffset, y, width, height);
+      context.drawImage(offscreen, x, y, width, height);
       context.imageSmoothingEnabled = true;
     }
   } else {
-    context.drawImage(video, x + glitchOffset, y, width, height);
+    context.drawImage(video, x, y, width, height);
   }
 
   context.filter = "none";
@@ -478,6 +567,8 @@ function drawVideoFx(
 
   context.globalAlpha = 1;
   context.globalCompositeOperation = "source-over";
+
+  drawVhsNoise(context, x, y, width, height, fx.glitch);
 
   context.restore();
 }
@@ -1291,6 +1382,57 @@ function App() {
     );
   }
 
+  async function handleNewProject() {
+    const confirmed = window.confirm(
+      "현재 프로젝트의 모든 스텝, 오디오, 비디오, FX 설정이 초기화됩니다.\n\n새 프로젝트를 시작할까요?"
+    );
+
+    if (!confirmed) return;
+
+    stopPlayback();
+    cleanupRecorderStream();
+
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    }
+
+    try {
+      await clearAllStoredMedia();
+    } catch (error) {
+      console.error(error);
+      alert("저장된 미디어를 초기화하는 중 문제가 발생했습니다.");
+      return;
+    }
+
+    localStorage.removeItem(STORAGE_KEY);
+    audioBuffersRef.current.clear();
+
+    setChannels(createChannels());
+    setSelectedChannelId(0);
+
+    setBpm(120);
+    setSwing(0);
+    setMetronomeOn(true);
+    setCurrentStep(0);
+    setIsPlaying(false);
+
+    setMasterVolume(85);
+    setMasterFilter(50);
+
+    setVideoOutputMode("mono");
+    setActiveVideoChannelId(null);
+    setMonoTrigger(0);
+    setSplitTriggers({});
+    setSelectedVideoPreviewTrigger(0);
+    setIsMiniPreviewOpen(true);
+
+    setRecordingMode(null);
+    setRecordingChannelId(null);
+    setAudioBufferVersion((value) => value + 1);
+
+    alert("새 프로젝트가 생성되었습니다.");
+  }
+
   async function loadProjectFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -1733,6 +1875,7 @@ function App() {
         </div>
 
         <div className="project-actions">
+          <button onClick={handleNewProject}>New Project</button>
           <button onClick={saveProjectFile}>Save Project File</button>
           <button onClick={() => fileInputRef.current?.click()}>Load Project File</button>
           <input
@@ -2414,7 +2557,7 @@ function App() {
             <div className="panel-header">
               <div>
                 <h3>Video FX</h3>
-                <p>RGB Direct Control / Invert / Glitch / Pixelate</p>
+                <p>RGB Direct Control / Invert / VHS Noise / Pixelate</p>
               </div>
 
               <div className="button-group">
@@ -2544,7 +2687,7 @@ function App() {
               {(["invert", "glitch", "pixelate"] as Array<keyof VideoFx>).map(
                 (key) => (
                   <label key={key}>
-                    <span>{key}</span>
+                    <span>{key === "glitch" ? "vhs noise" : key}</span>
                     <input
                       type="range"
                       min="0"
